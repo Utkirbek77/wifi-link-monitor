@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Wi-Fi Link Monitor</title>
+<style>
+:root { color-scheme: dark; font-family: system-ui, sans-serif; color: #ecf4fa; background: #101820; }
+* { box-sizing: border-box; }
+body { margin: 0; }
+main { max-width: 960px; margin: auto; padding: clamp(24px, 6vw, 72px) 20px; }
+h1 { font-size: clamp(2.1rem, 6vw, 3.7rem); letter-spacing: -.05em; margin: 0 0 8px; }
+h2 { margin: 0 0 16px; font-size: 1.2rem; }
+p { color: #b7c8d4; line-height: 1.55; margin: 8px 0 16px; }
+.actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; margin-top: 26px; }
+button, input { font: inherit; padding: 10px 14px; border: 1px solid #456073; border-radius: 8px; }
+button { background: #92f0c6; color: #10251d; font-weight: 650; cursor: pointer; }
+button.secondary, input { background: #1b2a37; color: #ecf4fa; }
+button:disabled { opacity: .55; cursor: wait; }
+label { display: grid; gap: 6px; color: #b7c8d4; }
+#status { min-height: 1.55em; }
+.grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); margin-bottom: 12px; }
+article, section.panel { background: #182530; border: 1px solid #2e4556; border-radius: 12px; padding: 18px; }
+article span { display: block; color: #b7c8d4; font-size: .89rem; }
+article strong { display: block; margin-top: 6px; font-size: 1.5rem; }
+.panel { margin-bottom: 12px; }
+#probes { display: grid; grid-template-columns: repeat(20, 1fr); gap: 3px; }
+.probe { min-width: 0; text-align: center; padding: 6px 0; border-radius: 4px; color: #10251d; background: #92f0c6; font: 11px ui-monospace, monospace; }
+.missing { background: #ff9f9f; color: #341918; }
+.simulated { background: #ffd584; color: #302109; }
+.table { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; font-size: .9rem; }
+td, th { text-align: left; padding: 8px; border-bottom: 1px solid #2e4556; }
+code { overflow-wrap: anywhere; }
+@media (max-width: 600px) { #probes { grid-template-columns: repeat(10, 1fr); } }
+</style>
+</head>
+<body>
+<main>
+  <h1>Wi-Fi Link Monitor</h1>
+  <p>Measure UDP echo loss and latency, then verify an 8 MiB TCP download.</p>
+  <div class="actions">
+    <label>Run label <input id="label" maxlength="40" placeholder="e.g. Near the router"></label>
+    <button id="measure">Run link test</button>
+    <button id="simulate" class="secondary">Simulate missing probes</button>
+  </div>
+  <p id="status" role="status"></p>
+  <div id="results" hidden>
+    <div class="grid">
+      <article><span>UDP echo loss</span><strong id="loss"></strong></article>
+      <article><span>Median UDP round trip</span><strong id="rtt"></strong></article>
+      <article><span>UDP RTT variation</span><strong id="variation"></strong></article>
+      <article><span>TCP download</span><strong id="speed"></strong></article>
+    </div>
+    <section class="panel">
+      <h2>UDP probe sequence</h2>
+      <p id="counts"></p>
+      <div id="probes"></div>
+    </section>
+    <section class="panel">
+      <h2>TCP integrity</h2>
+      <div id="integrity"></div>
+    </section>
+    <section class="panel">
+      <h2>Run history</h2>
+      <div class="table">
+        <table>
+          <thead><tr><th>Run</th><th>Mode</th><th>UDP loss</th><th>Median RTT</th><th>TCP download</th></tr></thead>
+          <tbody id="history"></tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+</main>
+<script>
+const byId = id => document.getElementById(id);
+const set = (id, value) => { byId(id).textContent = value; };
+const format = (value, unit, digits = 2) =>
+  Number.isFinite(value) ? value.toFixed(digits) + unit : '—';
+
+function render({udp, tcp, peer, simulated}, label) {
+  const loss = format(udp.loss_percent, '%', 1);
+  const rtt = format(udp.median_rtt_ms, ' ms');
+  const speed = format(tcp.mbps, ' Mbps', 1);
+  set('loss', loss);
+  set('rtt', rtt);
+  set('variation', format(udp.rtt_variation_ms, ' ms'));
+  set('speed', speed);
+  set('counts', udp.error || (
+    udp.received + ' of ' + udp.sent + ' sent probes returned. Green = received · Pink = missing' +
+    (simulated ? ' · Amber = skipped before sending (excluded from measured loss).' : '.')
+  ));
+  const tiles = (udp.probes || []).map(probe => {
+    const tile = document.createElement('span');
+    tile.className = 'probe ' + probe.status;
+    tile.textContent = probe.sequence;
+    tile.title = 'Probe ' + probe.sequence + ': ' + probe.status +
+      (probe.rtt_ms === null ? '' : ', ' + format(probe.rtt_ms, ' ms'));
+    tile.setAttribute('aria-label', tile.title);
+    return tile;
+  });
+  byId('probes').replaceChildren(...tiles);
+  const integrity = byId('integrity');
+  integrity.textContent = tcp.error || ((tcp.verified ? 'SHA-256 verified' : 'SHA-256 mismatch') + ' · ' + tcp.bytes.toLocaleString() + ' bytes');
+  if (tcp.sha256) {
+    const digest = document.createElement('p');
+    const code = document.createElement('code');
+    code.textContent = tcp.sha256;
+    digest.append(code);
+    integrity.append(digest);
+  }
+  const row = byId('history').insertRow(0);
+  for (const cell of [label, simulated ? 'Simulation' : 'Measurement', loss, rtt, speed]) {
+    row.insertCell().textContent = cell;
+  }
+  byId('results').hidden = false;
+  set('status', 'Finished test against ' + peer + '.');
+}
+
+const buttons = [byId('measure'), byId('simulate')];
+async function run(mode) {
+  const label = byId('label').value.trim() || 'Run ' + (byId('history').rows.length + 1);
+  buttons.forEach(button => { button.disabled = true; });
+  set('status', 'Sending UDP probes, then downloading the TCP payload…');
+  try {
+    const response = await fetch('/' + mode, {method: 'POST'});
+    if (!response.ok) throw new Error('Dashboard returned HTTP ' + response.status);
+    render(await response.json(), label);
+  } catch (error) {
+    set('status', 'Test failed. ' + error.message);
+  } finally {
+    buttons.forEach(button => { button.disabled = false; });
+  }
+}
+
+byId('measure').onclick = () => run('measure');
+byId('simulate').onclick = () => run('simulate');
+</script>
+</body>
+</html>
