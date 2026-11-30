@@ -39,9 +39,3 @@ Open http://127.0.0.1:8080 and click **Run link test**. This uses real sockets t
 | TCP download | The client opens a stream, sends a four-byte request, reads the receiver's 32-byte digest, and streams an 8 MiB synthetic test payload. The client hashes the stream as it reads it and compares the final digest. | The reported Mbps covers the payload reading and hashing phase, excluding connection setup and the digest header. TCP presents an ordered stream. The digest checks that the received payload matches the sender's data. TCP retransmission counts are outside this app's measurements. |
 
 The browser serves as the interface. The Python dashboard process opens the TCP and UDP measurement sockets. UDP runs first so the TCP transfer does not load the connection during the UDP test. Loopback is for demonstration and testing. Use two devices for real Wi-Fi measurements.
-
-## Agentic AI development record
-
-Codex scoped the socket protocol, implemented the receiver, measurements, and dashboard, and exercised both the normal and simulated paths over loopback. The implementation uses a read loop for the TCP header because one `recv` can return only part of the requested data. It tracks simulated UDP skips separately so a demo gap cannot be reported as measured network loss.
-
-For your presentation, run both modes yourself and describe what a numbered UDP reply identifies, why TCP reads can be partial, and how the digest verifies the received payload. Record your own two-device measurements and observations before submission.
